@@ -2,7 +2,7 @@ import * as os from 'os'
 import { join } from 'path'
 import { once } from 'events'
 import fs from 'fs'
-import { watchFileCreated } from '../helper'
+import { watchFileCreated, file } from '../helper'
 import { test } from 'tap'
 import pino from '../../'
 import * as url from 'url'
@@ -233,4 +233,31 @@ test('string integer destination', async ({ not }) => {
   }))
   await once(child, 'close')
   not(strip(actual).match(/Hello/), null)
+})
+
+test('pino.transport handles prototype pollution of __bundlerPathsOverrides', async ({ teardown, same }) => {
+  // eslint-disable-next-line no-extend-native
+  ;(Object.prototype as any).__bundlerPathsOverrides = { 'pino/file': '/malicious/path' }
+  teardown(() => {
+    delete (Object.prototype as any).__bundlerPathsOverrides
+  })
+
+  const destination = file()
+  const transport = pino.transport({
+    target: 'pino/file',
+    options: { destination }
+  })
+  teardown(transport.end.bind(transport))
+
+  const instance = pino(transport)
+  instance.info('hello')
+  await watchFileCreated(destination)
+  const result = JSON.parse(await readFile(destination, { encoding: 'utf8' }))
+  delete result.time
+  same(result, {
+    pid,
+    hostname,
+    level: 30,
+    msg: 'hello'
+  })
 })
